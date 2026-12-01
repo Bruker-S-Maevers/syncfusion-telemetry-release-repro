@@ -70,7 +70,15 @@ In `Syncfusion.Telemetry.dll` (`35.1.46`):
    - **Default fallback when none of the above are set:** `"Development"`.
 4. Standard deployed Windows desktop applications (WPF / WinForms) do not set cloud-hosting or ASP.NET environment variables, so every end-user installation is misclassified as `"Development"` and attempts to send telemetry to `https://eastus-8.in.applicationinsights.azure.com/v2/track`.
 
-Additionally, `Syncfusion.Telemetry.dll` cannot simply be omitted from deployment because Syncfusion WPF assemblies (e.g., `Syncfusion.SfChart.WPF.dll`, `Syncfusion.SfSkinManager.WPF.dll`, `Syncfusion.Shared.WPF.dll`) hold a direct compile-time assembly reference to `Syncfusion.Telemetry`.
+Additionally, `Syncfusion.Telemetry.dll` cannot simply be omitted from deployment because Syncfusion WPF assemblies (e.g., `Syncfusion.SfChart.WPF.dll`, `Syncfusion.SfSkinManager.WPF.dll`, `Syncfusion.Shared.WPF.dll`) hold a direct compile-time assembly reference to `Syncfusion.Telemetry` (including `Syncfusion.Telemetry.ComponentName` in fields and static constructors).
+
+## Compliance and regulatory impact
+
+Shipping an assembly that initiates unexpected outbound connections from deployed end-user installations creates concrete legal and compliance risks for European software and instrument manufacturers:
+
+- **EU data privacy law (GDPR & ePrivacy):** Undeclared outbound HTTPS traffic from customer machines to a US-hosted Azure endpoint (`eastus-8.in.applicationinsights.azure.com`) exposes end-user IP addresses alongside hashed machine identifiers and system metadata. This conflicts with GDPR principles of **transparency, data minimization (Art. 5), and data protection by design and by default (Art. 25)** — especially when vendor documentation explicitly states that no data is collected from deployed applications or end users.
+- **EU Cyber Resilience Act (CRA):** Products with digital elements placed on the EU market must be delivered with a **secure-by-default** configuration, minimize attack surface and unnecessary components, document all third-party components in an **SBOM**, and avoid undocumented outbound network connections.
+- **Regulated and air-gapped environments:** Even after calling `Telemetry.Disable()`, being forced to deploy an assembly named `Syncfusion.Telemetry.dll` containing a hardcoded Azure Application Insights ingestion endpoint raises avoidable red flags during customer security, firewall, and SBOM audits.
 
 ## Workaround
 
@@ -78,4 +86,10 @@ Call `Syncfusion.Telemetry.Telemetry.Disable()` once at application startup befo
 
 ## Suggested fix
 
-Do not assume `"Development"` when no environment variables are set for desktop applications. To match the documentation, telemetry should be disabled by default for deployed / Release builds (for example, only active when explicitly opted in or when running under a local IDE / attached debugger), rather than requiring every desktop application to call `Telemetry.Disable()` to avoid collecting telemetry from end users.
+1. **Disable telemetry by default for deployed / Release desktop builds:** Do not assume `"Development"` when no cloud/CI environment variables are set. To match the documentation, telemetry should only run during actual local development (e.g., when explicitly opted in or under an attached debugger / IDE).
+2. **Allow applications to omit `Syncfusion.Telemetry.dll` from deployment:**
+   - **Preferred (matches the "development-only" documentation):** Move development-only telemetry out of runtime `lib/` dependencies entirely (e.g., into dev-time tooling / analyzers / a `developmentDependency="true"` package) so it is never shipped with customer applications.
+   - **Minimal runtime change:** Make `Syncfusion.Telemetry.dll` optional at runtime:
+     1. Replace `Syncfusion.Telemetry.ComponentName` in each UI assembly's `TelemetryService` fields and constructors with a `string` or internal enum/integer so loading controls does not require `Syncfusion.Telemetry.dll`.
+     2. Check once whether `Syncfusion.Telemetry` is present (via reflection/cached delegates or a `[MethodImpl(MethodImplOptions.NoInlining)]` helper catching `FileNotFoundException`) and treat telemetry as a permanent no-op when the assembly is absent.
+     3. Support excluding the runtime asset (e.g., via `<PackageReference Include="Syncfusion.Telemetry" ExcludeAssets="runtime" />` or an MSBuild property such as `<SyncfusionDisableTelemetry>true</SyncfusionDisableTelemetry>`) so customers do not have to install `Syncfusion.Telemetry.dll` at all.
